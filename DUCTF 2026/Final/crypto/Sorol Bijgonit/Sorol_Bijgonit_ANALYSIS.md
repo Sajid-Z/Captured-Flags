@@ -1,0 +1,235 @@
+# Sorol Bijgonit — Comprehensive Challenge Analysis
+
+- **Challenge:** Sorol Bijgonit (সরল বীজগণিত = Bengali for "Linear Algebra" / "Simple Algebra")
+- **Category:** Crypto (500 pts, 3 solves during CTF)
+- **Author:** @sh (Dhaka University CTF 2026)
+- **Files Provided:** `files/chall.py`, `files/output.txt`
+- **Flag Format:** `ductf{...}` (29 bytes total ciphertext)
+
+---
+
+## 1. Challenge Architecture & Specifications
+
+### 1.1 Core Parameters
+- **Algebra:** $O = \text{OctonionAlgebra}(\mathbb{Z})$ (8-dimensional non-associative division algebra over $\mathbb{Z}$).
+  Standard basis: $\{e_0, e_1, e_2, e_3, e_4, e_5, e_6, e_7\}$ with $e_0 = 1$, $e_i^2 = -1$, and anti-commuting imaginary units $e_i e_j = -e_j e_i$.
+- **Generators:** $l = 1024$ fixed octonions:
+  $$\text{generators}[t] = O\Big(\text{sha512}\big(t\text{.to\_bytes}(2, \text{"big"})\big)\text{.digest()[:8]}\Big) \quad \text{for } t \in [0, 1024)$$
+  Each generator coordinate is an integer in $[0, 255]$.
+- **Word Construction:**
+  - Starts as `list(range(1024))` (all 1024 generators present).
+  - Extended with $n - l = 1044 - 1024 = 20$ random elements in $[0, 1024)$.
+  - Shuffled via `rand.shuffle(word)`.
+  - Total length $n = 1044 = 174 \times 6 = 29 \times 36$.
+    > **Note on Dimension Alignment:** The ciphertext `ct` is exactly **29 bytes**. Notice $1044 / 29 = 36$ numbers (6 blocks of 6) per flag byte.
+- **Modulus / Precision:**
+  - $\text{bits} = 16384$, $q = 2^{16384}$.
+- **Output Data:**
+  - $v$: 8 coordinates in $\mathbb{Z}/2^{16384}\mathbb{Z}$, with pivot index 0 ($v[0] = 1$).
+  - $ct$: 29 bytes AES-CTR ciphertext.
+  - $\text{nonce}$: 8 bytes.
+  - Known plaintext prefix: `ductf{` (6 bytes) $\implies$ first 6 keystream bytes: `d5ac03e88109`.
+
+---
+
+## 2. Algebraic Deep-Dive: Linear Algebra in Octonions
+
+Despite octonions being non-associative, this challenge relies entirely on linear transformations ("Sorol Bijgonit" = Linear Algebra):
+
+### 2.1 Matrix Representation of Multiplication Operators
+For any octonion $a = \sum_{i=0}^7 a_i e_i$:
+- Left multiplication $L_a(x) = a \cdot x$ is an $\mathbb{R}$-linear map, represented by an $8 \times 8$ matrix:
+  $$L(a) = \begin{pmatrix}
+  a_0 & -a_1 & -a_2 & -a_3 & -a_4 & -a_5 & -a_6 & -a_7 \\
+  a_1 & a_0 & a_3 & -a_2 & a_5 & -a_4 & -a_7 & a_6 \\
+  a_2 & -a_3 & a_0 & a_1 & a_6 & a_7 & -a_4 & -a_5 \\
+  a_3 & a_2 & -a_1 & a_0 & a_7 & -a_6 & a_5 & -a_4 \\
+  a_4 & -a_5 & -a_6 & -a_7 & a_0 & a_1 & a_2 & a_3 \\
+  a_5 & a_4 & -a_7 & a_6 & -a_1 & a_0 & -a_3 & a_2 \\
+  a_6 & a_7 & a_4 & -a_5 & -a_2 & a_3 & a_0 & -a_1 \\
+  a_7 & -a_6 & a_5 & a_4 & -a_3 & -a_2 & a_1 & a_0
+  \end{pmatrix}$$
+- Right multiplication $R_b(x) = x \cdot b$ is represented by:
+  $$R(b) = \begin{pmatrix}
+  b_0 & -b_1 & -b_2 & -b_3 & -b_4 & -b_5 & -b_6 & -b_7 \\
+  b_1 & b_0 & -b_3 & b_2 & -b_5 & b_4 & b_7 & -b_6 \\
+  b_2 & b_3 & b_0 & -b_1 & -b_6 & -b_7 & b_4 & b_5 \\
+  b_3 & -b_2 & b_1 & b_0 & -b_7 & b_6 & -b_5 & b_4 \\
+  b_4 & b_5 & b_6 & b_7 & b_0 & -b_1 & -b_2 & -b_3 \\
+  b_5 & -b_4 & b_7 & -b_6 & b_1 & b_0 & b_3 & -b_2 \\
+  b_6 & -b_7 & -b_4 & b_5 & b_2 & -b_3 & b_0 & b_1 \\
+  b_7 & b_6 & -b_5 & -b_4 & b_3 & b_2 & -b_1 & b_0
+  \end{pmatrix}$$
+
+### 2.2 Scaled Orthogonality & Commutation
+1. Both $L(a)$ and $R(b)$ are scaled orthogonal matrices:
+   $$L(a)^T L(a) = N(a) I_8, \quad R(b)^T R(b) = N(b) I_8$$
+   Consequently, $\det(L_a) = N(a)^4$ and $\det(R_b) = N(b)^4$.
+2. Inverses are directly proportional to the conjugate:
+   $$R(b)^{-1} = \frac{1}{N(b)} R(\bar{b})$$
+3. Self-commutation (Moufang/Artin):
+   $$R_g L_g = L_g R_g \quad \text{for any octonion } g$$
+
+### 2.3 The Block Operator $u$
+In each block $i$ with generator sequence $(g_0, g_1, g_2, g_3, g_4, g_5)$:
+1. `for t in word[i : i + 6]: u = generators[t] * u` $\implies$ $L_{g_5} L_{g_4} L_{g_3} L_{g_2} L_{g_1} L_{g_0} (1)$.
+2. `for t in word[i + 2 : i + 6]: u = u * generators[t]` $\implies$ $R_{g_5} R_{g_4} R_{g_3} R_{g_2} (u)$.
+As a single linear transformation applied to $P = g_1 \cdot g_0$:
+$$u = T(g_1 \cdot g_0) \quad \text{where} \quad T = R_{g_5} R_{g_4} R_{g_3} R_{g_2} L_{g_5} L_{g_4} L_{g_3} L_{g_2}$$
+$T$ is a composition of scaled orthogonal transformations:
+$$T^T T = \big(N(g_2)^2 N(g_3)^2 N(g_4)^2 N(g_5)^2\big) I_8$$
+The exact quadratic norm of $u$ satisfies the product identity:
+$$N(u) = N(g_0) N(g_1) N(g_2)^2 N(g_3)^2 N(g_4)^2 N(g_5)^2$$
+
+### 2.4 The Outer Product as Matrix Accumulation
+The outer loop computes:
+$$x_{k+1} = x_k \cdot u_k = R_{u_k}(x_k)$$
+Starting from $x_0 = 1 = e_0 = (1, 0, 0, 0, 0, 0, 0, 0)^T$:
+$$x_{174} = R_{u_{173}} R_{u_{172}} \dots R_{u_0} e_0$$
+$x$ is literally the **first column** of the $8 \times 8$ matrix product $M = \prod_{k=0}^{173} R_{u_k}$.
+
+---
+
+## 3. Projective 2-adic Inversion (Artin's Theorem)
+
+### 3.1 Right-Division via Alternativity
+Octonions satisfy the alternativity identities:
+$$x(xy) = x^2 y, \quad (yx)x = y x^2, \quad (xy)x = x(yx)$$
+By **Artin's Theorem**, any subalgebra generated by two elements is associative. Therefore, for any $x_k$ and $u_k$:
+$$(x_k \cdot u_k) \cdot \bar{u}_k = x_k \cdot (u_k \cdot \bar{u}_k) = x_k \cdot N(u_k)$$
+Since $N(u_k) \in \mathbb{Z}$ is a scalar integer, multiplying an octonion by $N(u_k)$ scales all 8 coordinates identically.
+
+### 3.2 Inversion in Projective Space $\mathbb{P}^7(\mathbb{Z}/2^{16384}\mathbb{Z})$
+In projective coordinates, scalar multiples are equivalent:
+$$[x_{k+1} \cdot \bar{u}_k] = [x_k \cdot N(u_k)] = [x_k]$$
+Therefore, **knowing $u_k$ allows exact reversal of the accumulator state projectively** modulo $2^{16384 - v_2(N(u_k))}$.
+
+### 3.3 2-adic Precision Budget
+- Modulus: $q = 2^{16384}$.
+- The 2-adic valuation of the output vector norm:
+  $$v_2\big(N(v)\big) = v_2\Big(1 + \sum_{j=1}^7 v_j^2 \pmod q\Big) = 884$$
+- The total 2-adic precision lost across all 174 blocks is bounded by 884 bits.
+- **Surviving 2-adic precision:**
+  $$16384 - 884 = 15,500 \text{ bits}$$
+  This is far larger than the information-theoretic entropy of the permutation ($\log_2(1044!) \approx 9427$ bits), proving that the 2-adic projective vector uniquely determines the path.
+
+---
+
+## 4. Integer Magnitude & Modulo Structure
+
+### 4.1 Growth of $x$ over $\mathbb{Z}$
+Simulating 174 blocks in Sage demonstrates:
+- Each block multiplication increases coordinate bit-length by $\approx 84$ bits.
+- At block 174, the coordinates of the reduced vector $x_r = x / \gcd(x)$ have:
+  $$\max_j |x_j| \approx 2^{14511}$$
+- Since $14511 < 16384$, the reduced vector $x_r$ **does not wrap around $q = 2^{16384}$ over the integers**.
+- However, in the 8D simultaneous Diophantine approximation lattice ($x_0 v_j - k_j q = x_j$), Minkowski's bound gives random shortest vectors around $q^{7/8} = 2^{14336}$. Because $2^{14511} > 2^{14336}$, standard unweighted LLL finds dense parasitic lattice vectors rather than isolating $x_r$ in one step, confirming that peeling/backward propagation is the intended path.
+
+### 4.2 Modulo 2 Degeneracy
+Over $\mathbb{F}_2$:
+- $+1 \equiv -1 \pmod 2 \implies e_i e_j \equiv e_j e_i \pmod 2$.
+- The octonions over $\mathbb{F}_2$ become both commutative and associative.
+- For any octonion $g$, $g^2 \equiv N(g) I_8 \pmod 2$.
+- In `output.txt`, $v \equiv (1, 1, 1, 1, 1, 1, 1, 1) \pmod 2$, confirming that the pivot coordinate $x_0$ is odd and all components are odd units.
+
+---
+
+## 5. Reverse Peeling Strategy & Meet-in-the-Middle Formulation
+
+### 5.1 The Backward Peeling Step
+To step backward from state $V_{k+1}$ to $V_k$:
+$$V_k \propto V_{k+1} \cdot \bar{u}_k \pmod{2^{16384}}$$
+Starting at $k = 173$ with $V_{174} = v$, and terminating at $k = 0$ with $V_0 = [1, 0, 0, 0, 0, 0, 0, 0]$.
+
+### 5.2 Decomposing the 6-Generator Block
+A naive search over $(g_0, g_1, g_2, g_3, g_4, g_5) \in [0, 1024)^6$ is $1024^6 = 2^{60}$ operations.
+However, $u$ factors as:
+$$(R_{\bar{g}_2} R_{\bar{g}_3} R_{\bar{g}_4} R_{\bar{g}_5})(u) \propto (L_{g_5} L_{g_4} L_{g_3} L_{g_2})(g_1 \cdot g_0)$$
+1. **Left Branch:** The term $P = g_1 \cdot g_0$ depends only on 2 generators ($1024^2 = 2^{20} \approx 10^6$ combinations, fully precomputable in seconds).
+2. **Right Branch / Sandwich:** $g_2, g_3, g_4, g_5$ act via both $L$ and $R$.
+3. **Validation Criterion:**
+   When the correct block $u$ is peeled:
+   - $V_{k} \cdot \bar{u}$ matches the integer divisibility property over higher 2-adic powers.
+   - The norm $N(V_k)$ matches the required prefix product of generator norms.
+
+---
+
+## 6. Current Status & Next Execution Steps
+1. Reversal operator $V \mapsto [V \cdot \bar{u}]$ is implemented and verified in Sage.
+2. Meet-in-the-Middle solver script being assembled to search and peel blocks backwards from $v$.
+3. Once `word` is reconstructed:
+   - Compute `key = b"".join(t.to_bytes(2, "big") for t in word)`
+   - Derive `AES_KEY = sha256(key).digest()`
+   - Decrypt `flag = AES.new(AES_KEY, AES.MODE_CTR, nonce=nonce).decrypt(ct)`
+
+---
+
+## 7. Simulation Check (2026-10-25)
+- Re-simulated `chall.py` with a random word in Sage.
+- gcd(x) ≈ 2^562, of which v2 = 515 (mostly powers of 2).
+- Reduced x: max coordinate ≈ 2^14514 bits (raw, before gcd: ≈ 2^15076). Agrees with §4.1.
+- Next: test whether lattice reduction on the v-lattice can recover the integer x directly (with weighting/structure), since an exact integer x would allow integer-divisibility peeling of blocks.
+
+## 8. Experiments (2026-10-25, session 2)
+- Plain 8-dim LLL on v: reduced basis ≈ 2^14336 (Gaussian heuristic); true x_r ≈ 2^14471 = combination with ~2^132 coefficients → NOT directly recoverable.
+- 2-adic locality test: sharing first/last K blocks gives ~no 2-adic agreement in v → no Hensel-style block-by-block peeling from low digits.
+- Peel+LLL test (validated on simulation): peeling 1–2 correct blocks gives no gap; 3 correct blocks → gap ≈ -70 bits, then ≈ -80 bits per additional block. So a correct 3-block tail is detectable.
+- "Sorted word" hypothesis (hint): enumerated all 834 sorted 18-element tails ending at 1023 → best gap -2 bits → fully sorted word REJECTED.
+- Simulated gcd odd part is small (e.g. 3^15·5^3·7) → odd-norm divisibility mostly survives gcd removal.
+- Single-generator mod-p right/left divisibility test on integer x_r: no hits → individual generators can't be peeled that way.
+- Idea pending: every generator appears ≥1×, so D = ∏_t oddpart(N(g_t)) (minus small primes) divides N(x_r). With x_r = Σ c_i b_i (c_i ~ 2^132), linearize c^T G c ≡ 0 mod D → 36-dim lattice; true monomial vector (~2^264) should be well below D^(1/35) (~2^490). Would recover x_r over Z exactly.
+
+## 9. Verified + blocker (2026-10-25, session 3)
+- VERIFIED (sim): N(x) = Σx_i² = ∏_t N(g_t)^(a_t+2b_t) exactly (remainder 1), where a_t = count in g0/g1 roles, b_t = count in g2..g5 roles. So exact integer x ⇒ full generator multiset+role-exponents via trial division by the 1024 known ~19-bit norms.
+- BLOCKER 1 (get N(x)): we only have v = x_r·inv(x_r[pivot]) mod 2^16384. N() is not projective-invariant (scales by λ²), so N(x) is NOT readable from v. Exact x_r is a lattice vector ~2^14471 while the shortest in the 8-dim projective lattice is ~2^14336 (gap ≈135 bits) ⇒ LLL returns parasites; x_r not directly recoverable.
+- BLOCKER 2 (per-block peel cost): backward peel x_k ∝ x_{k+1}·conj(u_k) needs the FULL block octonion u_k = R_{g5}R_{g4}R_{g3}R_{g2}L_{g5}L_{g4}L_{g3}L_{g2}(g1·g0). Split is P=g1·g0 (2^20) × T=(g2,g3,g4,g5) (2^40). No invariant found that splits T into two 2^20 halves for a hash-join, and the only working validity check (LLL gap) needs ~3 consecutive correct blocks. Naive cost ≈ 174 × 2^40 ≈ 2^47 octonion ops — infeasible in this environment.
+- Flexible/Moufang simplification of u attempted: g2 appears as both L_{g2} (innermost) and R_{g2}, but other factors interleave so it does NOT collapse to a clean a·z·a sandwich.
+- STATUS: unsolved. Need either (a) a sub-2^40 per-block MITM invariant, or (b) a way to pin N(x)/the multiset without exact x, or (c) a genuinely different structural insight. The author's "sort smallest→largest" hint is likely a troll (fully-sorted word already rejected in §8).
+
+## 10. New attempt: quadratic lifting of projective coordinates (2026-10-25)
+- The published projective lattice has an 8-dimensional reduced basis B. Write the true primitive integer vector as x = c B, where c is approximately 135 bits per coordinate.
+- Every generator appears at least once, so the product of their norm prime factors above 31 (13,089 bits) should divide N(x), provided the removed coordinate gcd contains no such prime. This assumption is being checked on a fresh full-size simulation.
+- Hence c (B B^T) c^T = 0 mod D. Linearize into the 36 monomials c_i c_j, construct the integer modular-kernel lattice, and use LLL to find the exceptionally short rank-one monomial matrix.
+- Implementation: recover_integer.py; simulation and real-output experiments running. This attempts to resolve the exact-integer recovery blocker; it does not yet resolve word reconstruction.
+
+## 11. KEY FINDING: exact integer recovered (2026-10-25)
+- Real-output quadratic LLL succeeded in 1.32 seconds: first reduced row has 295-bit coordinates, versus 365–366 bits for the other rows.
+- That row reshapes to an exact rank-one 8×8 symmetric matrix c^T c. Taking its integer square root and multiplying by the projective basis recovers a primitive integer octonion with maximum coordinate length 14,484 bits.
+- Checked all eight projective congruences x_i = x_0 v_i mod 2^16384 exactly.
+- Saved target_integer.sobj, target_basis.sobj, target_quadratic.sobj. The integer recovery blocker from §9 is resolved.
+- Fresh simulation did not recover: its norm divisibility passed but its coefficient bounds can exceed the monomial lattice threshold. Thus this is a successful instance-specific recovery, not yet a universal parameter guarantee.
+- Next: factor the recovered norm by the small known primes and derive a practical method to reconstruct blocks and word order.
+- Factored the recovered norm completely over the 699 known generator-norm primes: remainder = 1. Norm length is 28,968 bits, with v2 = 884, agreeing with the published modular norm. This gives independent structural evidence for the recovered integer.
+- Testing exact left/right division by each of the 1,024 original generators finds no hits. Individual-generator peeling is therefore still invalid; the outer accumulator multiplies complete six-generator blocks.
+
+## 12. KEY FINDING: Moufang sandwich divisibility identifies tail generators
+- Ordinary left/right generator division failed because x = prefix * (y*g), whose parentheses cannot be reassociated.
+- Apply the Moufang identity (a*b)*(c*a) = a*(b*c)*a with a=g and b=g^{-1}*prefix. It implies:
+  conj(g) * (prefix*(y*g)) * conj(g) = N(g) * ((conj(g)*prefix)*y).
+- Therefore the sandwich numerator is coordinatewise divisible by N(g) for a true trailing right factor, even when ordinary division fails.
+- Testing all 1,024 generators on the recovered integer yields EXACTLY ONE full-norm hit: generator 487, norm 205550. This identifies word[1043].
+- Repeated sandwich steps should strip the four right factors. Then use left Moufang a*(b*(a*y)) = (a*b*a)*y to shift the four now-known left factors. Finally two more sandwich steps identify g0 and g1.
+- Implementation peel_word.py running. Each reconstructed block can then be removed from the original integer accumulator by conjugating its full block octonion.
+
+## 13. KEY FINDING: complete block reconstruction works
+- The sandwich test reduces to a linear congruence: g*x*g = 2 Re(g*x) g - N(g) conj(x), so after conjugating g the condition is N(g) | 2 dot(g,x).
+- To allow primitive normalization, ignore 2,3,5,7 in candidate norm divisibility. Branch on occasional accidental congruence hits, and validate each completed six-generator block by actual integer norm cancellation (a true block reduces the accumulator by approximately 80 bits).
+- Identified last block exactly: [577, 383, 319, 854, 473, 487]. Removing it reduces the integer coordinate length from 14,484 to 14,407 bits.
+- Subsequent blocks are peeling successfully at several blocks per second. The correct placement of the first pair is the sandwich discovery order [g0,g1], whereas the four duplicated generators use reverse discovery order [g2,g3,g4,g5].
+- peel_word.py is recovering and checkpointing all blocks to recovered_blocks.json; AES decryption follows automatically.
+
+## 14. SOLVED: complete word and plaintext recovered
+- Recovered all 174 blocks / 1,044 generator indices. Exactly 1,024 distinct indices occur and there are 20 additional occurrences, as required by chall.py.
+- Backward reconstruction terminates at the scalar unit (up to global sign).
+- AES key: SHA-256 of the original-order two-byte big-endian generator indices. Using the provided nonce and AES-CTR ciphertext decrypts to:
+  `ductf{134rN_s0M3_4lgebra_s0n}`
+- Saved flag.txt, recovered_word.json, and recovered_blocks.json in the challenge root.
+- Runnable solver: `~/.venv/bin/python solve.py`. To rerun the mathematical recovery and independently replay the original arithmetic circuit: `~/.venv/bin/python solve.py --rebuild`.
+- The Sage environment lacks PyCryptodome, so mathematical recovery runs under Sage and AES decryption runs under the configured ~/.venv interpreter.
+- No flag submission made. Per solve.md, a submission-style writeup is deferred until the user confirms that this flag is correct.
+- FINAL VERIFICATION PASSED: `solve.py --rebuild` recovered the same word, independently recomputed the original octonion circuit, matched all eight published projective coordinates exactly, and decrypted the same flag. Execution log: verification.log.
+
+## 15. Accepted flag and requested writeup
+- User confirmed the flag was accepted ("ac") and requested the writeup.
+- Created Sorol_Bijgonit.md in the challenge root, following the repository writeup.md style.
+- Added solve_standalone.py to reproduce the entire attack from files/output.txt without recovery caches.
