@@ -1,0 +1,96 @@
+===============================================================================
+BDSecCTF 2026 - Paper Trail Writeup
+Category: Digital Forensics (DFIR)
+Points: 300
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the FirstBangla Bank employee email's password and the attacker's
+email address?
+
+Flag Format : BDSEC{passwordHere_emailhere@email.com}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+  -> FBBL-FORENSICS-WS01-disk002.vmdk (Linux, ext4, /dev/nbd0p3)
+
+SOLUTION:
+---------
+
+1. MOUNT THE DISK IMAGE
+
+   Extracted the OVA (tar) to get the VMDK, then attached it read-only:
+     sudo modprobe nbd max_part=8
+     sudo qemu-nbd --read-only --format=vmdk --connect=/dev/nbd0 disk002.vmdk
+     sudo mount -o ro /dev/nbd0p3 /mnt/ws01
+   Confirmed the insider's home: /mnt/ws01/home/arif.khan (Treasury Operations).
+
+2. RECOVER THE EMPLOYEE PASSWORD (Firefox credential store)
+
+   Found saved credentials in the Firefox profile:
+     snap/firefox/common/.mozilla/firefox/390s6fqa.default/logins.json
+   The entry was for host https://firstbanglamail.com with an NSS-encrypted
+   username/password. Decrypted it in place using libnss3 (key4.db + logins.json):
+     host: https://firstbanglamail.com
+     user: arif.khan@firstbangla.com
+     pass: knightsquad4041337@
+
+   CROSS-CONFIRMED in the packet capture (/var/captures/archived/network_capture.pcap):
+     POST /login HTTP/1.1   Host: firstbanglamail.com
+     email=arif.khan%40firstbangla.com&password=knightsquad4041337%40&submit=Login
+   The password is verified from two independent sources.
+
+3. AVOID THE DECOY EMAILS
+
+   The disk is seeded with spoofed / lure addresses designed to be wrong:
+     - security@firstbangla-verify.com  (phishing "From" on fake bill/mortgage lures)
+     - noreply@firstbangla.com          (spoofed statement lure)
+     - rajesh.patel@rpcconsulting.in    (the launderer / accomplice, not the handler)
+   None of these is "the attacker's email." The lure From-address is not the
+   attacker's real inbox.
+
+4. FOLLOW THE DESCRIPTION HINT ("all messages recovered" + webmail assistant)
+
+   Firefox history (places.sqlite -> moz_places) revealed a LIVE webmail server:
+     2024-... http://50.116.30.77:5000/login   "Sign in - FirstBangla Mail"
+   formhistory.sqlite showed arif.khan@firstbangla.com had been typed there.
+
+5. LOG INTO THE LIVE MAILBOX
+
+   Logged in at http://50.116.30.77:5000/login with the recovered credentials
+   (handling the CSRF token). Landed in /mail/inbox (761 messages, 486 sent) as
+   Arif Khan. This mailbox is the actual "Paper Trail."
+
+6. FIND THE ATTACKER THREAD
+
+   Searching the mailbox for "wallet" / "transfer" surfaced a full bidirectional
+   thread between Arif and one external contact spanning Dec 2023 -> May 2024:
+     following-up -> quick-question -> timing -> wallet -> the-director-again
+     -> logistics-update -> travel-booked -> last-check-in-before-i-leave
+   Both the "protonmail" and "unknown321" searches returned the SAME 15 emails.
+
+   The correspondent, alias "A. Reza":
+     From: A. Reza <unknown321@protonmail.com>
+   Arif's sent replies are all addressed:
+     to unknown321@protonmail.com
+   The final message "last check-in before I leave" is dated 2024-05-01, matching
+   the brief's disappearing suspect ("by May 12 the suspect had disappeared").
+
+7. VERIFY
+
+   - Password confirmed twice: Firefox NSS decrypt + cleartext pcap login POST.
+   - Attacker email confirmed by a 15-message two-way thread (inbox replies FROM
+     unknown321@protonmail.com; sent messages addressed TO unknown321@protonmail.com).
+
+TOOLS USED:
+-----------
+- qemu-nbd + mount (read-only disk attach)
+- libnss3 via Python ctypes (Firefox password decrypt)
+- sqlite3 (places.sqlite / formhistory.sqlite)
+- Python urllib (authenticated webmail session)
+- strings / grep (pcap + disk triage)
+
+FLAG: BDSEC{knightsquad4041337@_unknown321@protonmail.com}

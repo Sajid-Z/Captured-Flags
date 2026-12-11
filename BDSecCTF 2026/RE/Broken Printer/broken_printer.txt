@@ -1,0 +1,95 @@
+===============================================================================
+BDSecCTF 2026 - Broken Printer Writeup
+Category: Reverse Engineering
+Points: 395
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+Our printer is broken. Can you repair it ?
+Flag Format : BDSEC{something_her3}
+Connection : nc 45.56.67.129 24873
+
+FILES PROVIDED:
+--------------
+- broken_printer   (ELF 64-bit PIE, stripped)
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   Ran the binary with a fake flag.txt. It prints a big ASCII printer banner
+   plus a header and then a scrambled "spool" of the characters | / ~ . : + #.
+   Key observation: the header LEAKS everything needed to invert the scramble.
+
+     [printer] job id       : 59CE64DA      <- the RNG seed (state)
+     [printer] paper width  : 42            <- the flag length
+     [printer] output follows:
+     +##::/.#.:#/... (scrambled ink)
+     [printer] warning: output order may be incorrect
+     [printer] warning: foreign ink detected in every block
+
+   So this is not a keygen - it is a reversible transform whose "key" is
+   printed in plaintext. Recover the flag by inverting it.
+
+2. LOCATE THE TRANSFORM
+
+   Stripped, but objdump of .text (main @ 0x1100) plus the .rodata tables was
+   enough. Two lookup tables mattered:
+   - 0x2480 : step candidates [5,7,11,13,17,19,23,29,31]
+   - 0x24c8 : "|/~.:+#"  ->  separators = "|/~", ink alphabet = ".:+#"
+
+3. UNDERSTAND THE SEED
+
+   getpid()*0x9e3779b9 is XORed with a clock_gettime() value, then run through
+   a splitmix32-style hash. The RESULT of that hash is stored and printed as
+   the "job id". Since it is disclosed, the seed is known -> no brute force.
+
+     def h(x):
+         x ^= x>>16; x = x*0x7feb352d & 0xffffffff
+         x ^= x>>15; x = x*0x846ca68b & 0xffffffff
+         x ^= x>>16; return x
+
+4. UNDERSTAND THE PER-BYTE ENCODING
+
+   Each flag byte -> 4 "ink" chars (four 2-bit crumbs through alphabet ".:+#").
+   Then, per byte index i:
+   - the 4 chars are ROTATED by (i mod 4)
+   - a FOREIGN ink char is INSERTED at position hash(i*0x45d9f3b ^ seed) % 5,
+     making a 5-char block (same alphabet -> can't spot it by eye)
+   - if i is ODD, the whole 5-char block is REVERSED
+
+5. UNDERSTAND THE SCRAMBLE (WHY ORDER IS WRONG)
+
+   Blocks are scattered by a modular permutation:
+     step  = first table value coprime with len
+     start = (seed >> 16) % len
+     slot  = (start + i*step) % len
+   Output prints slot 0..len-1 in order, each 5-char block joined by a "|/~"
+   separator. That is the "output order may be incorrect".
+
+6. INVERT IT
+
+   For each i in 0..len-1:
+   - compute slot, grab block at output offset slot*6 (5 chars + 1 separator)
+   - if i odd: reverse block back
+   - remove foreign char at position hash % 5  -> 4 real chars (rot[0..3])
+   - un-rotate:  ink[m] = rot[(m - i) mod 4]
+   - byte = crumbs packed back:  (b76<<6)|(b54<<4)|(b32<<2)|b10
+
+7. VERIFY
+
+   Validated the decoder against 3 self-generated known-plaintext local runs
+   (job id + output captured from the binary) - all round-tripped exactly.
+   Then pulled a fresh header+spool from the remote service and decoded it.
+
+TOOLS USED:
+-----------
+- objdump / readelf (disassembly + .rodata tables)
+- Python (decoder script, decode.py)
+- nc (pull live header + scrambled spool from the server)
+
+FLAG: BDSEC{th3_pr1nt3r_d03s_n0t_pr1nt_1n_0rd3r}
+===============================================================================

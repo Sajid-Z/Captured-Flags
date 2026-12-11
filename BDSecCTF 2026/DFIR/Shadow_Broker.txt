@@ -1,0 +1,108 @@
+===============================================================================
+BDSecCTF 2026 - Shadow Broker Writeup
+Category: Digital Forensics (DFIR)
+Points: 360
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the Telegram username and real name of the person who managed the
+suspect's escape, referred by R?
+
+Flag Format : BDSEC{username_Name}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+  -> FBBL-FORENSICS-WS01-disk002.vmdk (Linux, ext4, /dev/nbd0p3)
+
+SOLUTION:
+---------
+
+1. RE-USE THE MOUNTED IMAGE
+
+   The workstation disk (nbd0p3, ext4) was already attached read-only at
+   /mnt/ws01 via qemu-nbd from the earlier challenges. All artifacts below are
+   read from there.
+
+2. IDENTIFY "R" AND THE ESCAPE MANAGER
+
+   The heist involves three outside parties around the insider (Arif Khan):
+     - "A. Reza"      (unknown321@protonmail.com) -- the broker who set it up
+     - Rajesh Patel   ("R" / "R Consultant", RPC Consulting, Mumbai)
+                      -- the logistics/laundering partner
+     - Faisal         -- the person who produced the new identity and managed
+                      the physical escape (documents + travel)
+
+   The escape manager is confirmed in TWO independent artifacts:
+
+   (a) The decrypted Signal thread (from The Vault writeup):
+         /home/arif.khan/AppData/Signal/exports/signal_messages.json.enc
+       decrypts with the vault key F!rstB@ngla#Vault2024 to a private thread
+       titled:
+         "title": "Faisal (Documents & Travel)"
+       In it the contact states:
+         "R referred you to me. I understand you need a complete package.
+          New identity, travel documents, destination support. What country?"
+       -> This is the person "referred by R" who "managed the escape".
+          New identity produced: Rahman Hossain. Destination: Bangkok.
+
+   (b) The Telegram export:
+         /home/arif.khan/AppData/Telegram/telegram_export.json
+       (group "Investment Discussion", used as a covert channel). The same
+       operator posts the give-away line:
+         from:    "Deleted Account"
+         from_id: "user323456789"
+         text:    "I can handle travel logistics for the right clients.
+                   R knows my rates. Discretion guaranteed."
+       -> Same actor: referred by R, handles travel/logistics.
+
+3. EXTRACT THE TWO HALVES OF THE FLAG
+
+   The flag format is BDSEC{username_Name}.
+
+   - Telegram username: the account's Telegram user id as stored in the
+     export's "from_id" field:
+
+         from_id = "user323456789"
+
+     The display name shows as "Deleted Account" because the account was
+     wiped, but the underlying username/user-id persists in the export.
+
+   - Real name: taken from the Signal conversation title, which names the
+     contact operating this channel:
+
+         "Faisal (Documents & Travel)"  ->  Faisal
+
+   Cross-referencing the two exports (the Telegram user_id that made the
+   "travel logistics / R knows my rates" offer, and the Signal thread that
+   names that same escape/documents contact) ties user323456789 to "Faisal".
+
+   NOTE (why this trips people up):
+   The word "username" in the flag format refers to the Telegram user-id
+   string kept in the export ("user323456789"), NOT an @-style public handle.
+   No @handle exists anywhere in the artifacts (disk, pcap, webmail, or
+   unallocated space) -- searching for one is a dead end. The username IS the
+   from_id, and the real name IS "Faisal" from the Signal thread title. Both
+   values are already present in evidence surfaced by the Vault and Ghost
+   Signal challenges; no extra tooling or live service is required.
+
+4. VERIFY
+
+   - Telegram export: from_id "user323456789" is the sole outside actor who
+     offers "travel logistics ... R knows my rates" -> matches "managed the
+     escape, referred by R".
+   - Signal export: thread title "Faisal (Documents & Travel)" is the same
+     documents/travel role -> supplies the real name "Faisal".
+   Both artifacts, independently, point to the one escape manager.
+
+TOOLS USED:
+-----------
+- qemu-nbd + mount (read-only) to access the disk image
+- openssl enc (-d -aes-256-cbc -pbkdf2) to decrypt the Signal export
+- Python / grep to parse the Telegram JSON export (from_id field)
+
+FLAG: BDSEC{user323456789_Faisal}
+
+===============================================================================

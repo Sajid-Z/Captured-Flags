@@ -1,0 +1,76 @@
+===============================================================================
+BDSec CTF 2026 - Easy RE Challenge Writeup
+Category: Reverse Engineering
+Points: 500
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+An easy RE challenge for you. Crack it. Flag Format : BDSEC{s0mething_here}
+
+FILES PROVIDED:
+--------------
+- e4sy_RE.bdsec
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   File is a 64-bit ELF, PIE, dynamically linked, NOT stripped.
+   Symbols expose the interesting statics: expected, key_part_a, key_part_b.
+   Disassembled main to locate the real validation routine.
+
+2. BASIC INPUT RULES
+
+   The code reads input with fgets (max 0x80) and strips the newline with
+   strcspn. It then branches on the input LENGTH:
+   - The srand(time ^ clock) "lucky number" printed at start is pure
+     misdirection - it never touches the check.
+   - Length dispatch: 24, 26, 29, and 41 each route to a different branch.
+   - Only ONE branch prints the real success message.
+
+3. IDENTIFY THE DECOY PATHS
+
+   Lengths 24 / 26 / 29 are traps. The 29-byte path decodes cleanly to
+   "AFLAG{n1c3_trY_bUt_n0_p01nTs}" (nice try but no points) - a fake flag
+   meant to waste time. Only length 41 (0x29) reaches the branch that prints
+   "[+] Congratulations! You found a flag!".
+
+4. UNDERSTAND THE REAL LOOP (length 41)
+
+   The validation loop runs once per input byte. Each iteration:
+   - Computes a permuted output position p = (13 * i) % 41
+   - XORs with a rotating 8-byte key kc[i & 7], where
+     kc = key_part_a XOR key_part_b
+   - rol by (i % 7) + 1
+   - add ((11 * i) XOR 0x23)
+   - Stores the result at position p, then compares the whole buffer
+     against the static "expected.3" table.
+
+5. RECREATE INTERNAL BUFFERS
+
+   Pulled the constant vectors out of .rodata:
+   - key_part_a / key_part_b (16 bytes each) -> XOR to get the key schedule
+   - expected.3 table (41 bytes) - the target buffer
+
+6. INVERT THE TRANSFORM
+
+   With a correct model, invert each step to recover input byte by byte:
+   - For each output slot, walk the permutation p = (13 * i) % 41 backward
+   - Undo add: subtract ((11 * i) XOR 0x23)
+   - Undo rol: ror by (i % 7) + 1
+   - Undo XOR: XOR with kc[i & 7]
+
+7. VERIFY
+
+   Ran the binary with the recovered 41-char flag.
+   The program prints the real success message only for the correct flag.
+
+TOOLS USED:
+-----------
+- strings / objdump disassembly listing
+- Python (solver script)
+
+FLAG: BDSEC{e4SY_r3v3rS3_eNg1N33r1nG_cH4LL4ng3}

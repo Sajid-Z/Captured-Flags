@@ -1,0 +1,93 @@
+===============================================================================
+BDSecCTF 2026 - Inside The Bank Writeup
+Category: Digital Forensics (DFIR)
+Points: 360
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+Attacker stayed connected to the server and he placed a message for the
+investigation officer (YOU). Please help to find the message.
+
+Note: Wrap the flag with BDSEC{} and replace every space with underscore (_).
+
+Flag Format : BDSEC{S0meth1ng_H3re}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+  -> FBBL-FORENSICS-WS01-disk002.vmdk (Linux, ext4, /dev/nbd0p3)
+
+SOLUTION:
+---------
+
+1. RE-USE THE MOUNTED IMAGE
+
+   Disk already attached read-only at /mnt/ws01 (qemu-nbd, nbd0p3, ext4).
+
+2. FIND THE ATTACKER'S PERSISTENCE ("stays connected")
+
+   The banking app dir /opt/firstbangla/bin contains a legit-looking monitor
+   plus a HIDDEN dotfile worker that is the attacker's implant:
+
+     /opt/firstbangla/bin/firstbangla-monitor.py   (decoy / real-ish monitor)
+     /opt/firstbangla/bin/.monitor-worker.py       (attacker implant)
+
+   The hidden worker masquerades as "FirstBangla Bank System Monitor v2.1.3"
+   but its body gives it away:
+
+     def main():
+         _msg = _build()                # message built on the heap
+         _anchor = [_msg] * 500         # repeated so it survives / is findable
+         while True:                    # "Run forever - survives reboot via systemd"
+             _ = len(_anchor)
+             time.sleep(300)
+
+   Comments in the file spell out the intent:
+     # Build message in heap - lives here as long as process runs
+     # Repeat in memory so strings command finds it clearly
+     # Run forever - survives reboot via systemd
+
+   => The process is meant to run persistently ("attacker stays connected")
+      and keep a message resident in memory for whoever dumps/greps the
+      process (the investigation officer). This is the planted note.
+
+3. RECOVER THE MESSAGE
+
+   The message is obfuscated by building it from chr() codes in _build():
+
+     parts = [chr(87), chr(51), chr(108), chr(99), chr(111), chr(109), chr(51),
+              chr(32), chr(103), chr(101), chr(110), chr(49), chr(117), chr(115),
+              chr(32), chr(116), chr(48), chr(32), chr(84), chr(72), chr(105),
+              chr(115), chr(32), chr(87), chr(48), chr(114), chr(108), chr(68)]
+     return ''.join(parts)
+
+   Decode:
+
+     python3 -c "print(''.join(chr(c) for c in \
+       [87,51,108,99,111,109,51,32,103,101,110,49,117,115,32,116,48,32,\
+        84,72,105,115,32,87,48,114,108,68]))"
+
+     -> W3lcom3 gen1us t0 THis W0rlD
+
+   (Equivalently, running the implant and dumping its memory then
+    `strings | grep W3lcom3` yields the same repeated string, exactly as the
+    author's comment intends.)
+
+4. FORMAT THE FLAG
+
+   Per the note: wrap in BDSEC{} and replace every space with underscore.
+
+     W3lcom3 gen1us t0 THis W0rlD
+       -> W3lcom3_gen1us_t0_THis_W0rlD
+
+TOOLS USED:
+-----------
+- qemu-nbd + mount (read-only) to access the disk image
+- find (locate hidden .monitor-worker.py dotfile)
+- python3 (decode the chr() sequence)  /  strings (memory-dump alternative)
+
+FLAG: BDSEC{W3lcom3_gen1us_t0_THis_W0rlD}
+
+===============================================================================

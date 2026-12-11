@@ -1,0 +1,86 @@
+===============================================================================
+BDSec CTF 2026 - Crack Me Vault Writeup
+Category: Reverse Engineering
+Points: 160
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+Crack the vault ! Flag Format : BDSEC{s0mething_he3r}
+
+FILES PROVIDED:
+--------------
+- crack_me_vault.bdsec
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   file reported a stripped 64-bit PIE ELF. Strings showed the vault
+   banner "THE BYTECODE VAULT", an "Access granted." / "Access denied."
+   pair, and a length message. This pointed to a single self-contained
+   validation routine inside main.
+
+2. BASIC INPUT RULES
+
+   The code enforces:
+   - fgets reads up to 0x80 bytes, strcspn strips the newline
+   - Exact length of 50 (0x32) characters, else "Input too long."
+   - Two success/failure messages, but only one is the real flag path
+
+3. SEE THROUGH THE CONTROL FLOW
+
+   main is written as one obfuscated dispatcher: a fake opcode table at
+   0x22f2 is walked, each byte XORed with a rolling key (0xffffffa5 stepped
+   by 0x11), and compared to case tags (0x11, 0x37, 0x6b, 0xe0). It looks
+   like a bytecode VM, but the tags just gate which of two straight-line
+   passes run. The "control flow is a lie" theme is literal.
+
+4. UNDERSTAND THE TWO PASSES
+
+   Both passes iterate i = 0..49 and share the SAME scatter index,
+   (17 * i) mod 50, computed via the magic-number division tricks
+   (0xa3d70a3d... and 0x49249249...).
+
+   Transform pass (writes into a 50-byte scratch buffer on the stack):
+     out[(17*i) mod 50] = rol8( in[i] ^ (0x41 + 0x1d*i), (i % 7) + 1 )
+                          + ((0xb*i) ^ 0x17)                (mod 256)
+
+   Verify pass (compares against the static table at 0x22c0):
+     out[(17*i) mod 50] == target[i] ^ ((0x44 + 0xd*i) & 0xff)
+
+5. INVERT PER BYTE
+
+   Because both passes use the identical (17*i) mod 50 mapping, every byte
+   is independent. Solve each position by undoing the arithmetic:
+     rhs   = target[i] ^ ((0x44 + 0xd*i) & 0xff)
+     inner = (rhs - ((0xb*i) ^ 0x17)) & 0xff
+     x     = ror8(inner, (i % 7) + 1)
+     in[i] = x ^ ((0x41 + 0x1d*i) & 0xff)
+
+   Solver:
+     data   = open('crack_me_vault.bdsec','rb').read()
+     target = list(data[0x22c0:0x22c0+50])
+     ror8   = lambda v,r: ((v>>(r&7))|(v<<(8-(r&7))))&0xff
+     flag   = bytes(
+                (ror8((target[i]^((0x44+0xd*i)&0xff))-((0xb*i)^0x17)&0xff,(i%7)+1)
+                 ^ ((0x41+0x1d*i)&0xff))
+                for i in range(50))
+
+6. VERIFY
+
+   Ran the binary with the recovered flag:
+     $ printf 'BDSEC{...}\n' | ./crack_me_vault.bdsec
+     [+] Access granted.
+   Only the correct flag prints "Access granted."
+
+TOOLS USED:
+-----------
+- file / strings
+- objdump (intel disassembly listing)
+- radare2 (function listing)
+- Python (solver script)
+
+FLAG: BDSEC{c0nTr0L_fl0w_1s_4_l13_bUt_bYt3c0d3_d03s_n0t}

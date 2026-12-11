@@ -1,0 +1,91 @@
+===============================================================================
+BDSecCTF 2026 - The Vault Writeup
+Category: Digital Forensics (DFIR)
+Points: 310
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the vault password which is collected by our system and store in
+archive and used to encrypt the suspect's Signal messages?
+
+Flag Format : BDSEC{Pa55w@rd}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+- /var/captures/archived/network_capture.pcap (the "secretly captured" traffic)
+- /home/arif.khan/AppData/Signal/exports/signal_messages.json.enc (encrypted)
+
+SOLUTION:
+---------
+
+1. IDENTIFY THE TWO HALVES OF THE QUESTION
+
+   The prompt tells us the password is:
+   (a) "collected by our system and stored in archive"  -> it is in the pcap
+       (the archived network capture), captured by the silently-installed
+       monitoring tool / virus.
+   (b) "used to encrypt the suspect's Signal messages"   -> it must decrypt
+       signal_messages.json.enc.
+
+   A correct answer must satisfy BOTH. That gives a built-in verification step.
+
+2. RECOVER THE KEY FROM THE ARCHIVED CAPTURE
+
+   The malware exfiltrated to a C2 host over plain HTTP. Reassembling the
+   TCP streams in the pcap reveals base64 POST bodies to 185.220.101.47:
+
+     POST /sync HTTP/1.1
+     Host: 185.220.101.47
+     dmF1bHRfa2V5PUYhcnN0QkBuZ2xhI1ZhdWx0MjAyNA==
+
+   base64 -d  ->  vault_key=F!rstB@ngla#Vault2024
+
+   (A second body, dHJhbnNmZXJzX2NvbXBsZXRlPTMmdG90YWw9MjA0NTAwMA== decodes
+   to transfers_complete=3&total=2045000 — the heist confirmation.)
+
+3. CROSS-CHECK WITH THE ON-DISK HINT
+
+   /opt/firstbangla/config/vault.conf contains:
+     # Master password hint: F!rst + Bank_Name + #Vault + Year
+   Reconstructs to:  F!rst + Bangla + #Vault + 2024  =  F!rstB@ngla#Vault2024
+   (matches the exfiltrated key exactly).
+
+4. VERIFY BY DECRYPTING THE SIGNAL EXPORT
+
+   signal_messages.json.enc begins with the ASCII magic "Salted__", i.e. it is
+   an OpenSSL-encrypted blob. Modern OpenSSL uses PBKDF2 key derivation:
+
+     openssl enc -d -aes-256-cbc -pbkdf2 \
+       -k 'F!rstB@ngla#Vault2024' \
+       -in signal_messages.json.enc -out signal_messages.json
+
+   Output is valid JSON:
+     {
+       "title": "Faisal (Documents & Travel)",
+       "type": "private",
+       "messages": [ ... 156 messages ... ]
+     }
+
+   The password decrypts cleanly -> confirmed correct.
+
+5. BONUS (feeds later challenges)
+
+   The decrypted Signal thread is the suspect's exit plan with a document
+   forger "Faisal":
+   - New identity:  Rahman Hossain (clean biometric passport)
+   - Destination:   Bangkok, Thailand (Sukhumvit area)
+   - Safehouse:     Golden Palace Hotel, Room 412, ref GPH-2024-04712
+   - Check-in:      May 13, 2024, under the name Rahman Hossain
+   - Package cost:  $50,000 USD
+
+TOOLS USED:
+-----------
+- qemu-nbd + mount (read-only) to access the disk image
+- Python (pcap TCP-stream reassembly), base64
+- openssl enc (-d -aes-256-cbc -pbkdf2)
+- strings / xxd
+
+FLAG: BDSEC{F!rstB@ngla#Vault2024}

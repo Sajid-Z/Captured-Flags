@@ -1,0 +1,69 @@
+===============================================================================
+BDSecCTF 2026 - Ghost Signal Writeup
+Category: Digital Forensics (DFIR)
+Points: 320
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the C2 server IP address and the GPS coordinates of the location
+where the suspect fled?
+
+Flag Format : BDSEC{11.11.11.11_lattitude_longitude}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+- /var/captures/archived/network_capture.pcap (archived network capture)
+
+SOLUTION:
+---------
+
+1. RE-USE THE MOUNTED IMAGE
+
+   The workstation disk (nbd0p3, ext4) was already mounted read-only at
+   /mnt/ws01 via qemu-nbd. All artifacts read from there.
+
+2. IDENTIFY THE C2 SERVER (pcap)
+
+   Reassembling the TCP streams from network_capture.pcap shows the injected
+   malware ("virus") beaconing to an external host:
+       POST /sync    HTTP/1.1   Host: 185.220.101.47
+       POST /confirm HTTP/1.1   Host: 185.220.101.47
+   The POST bodies were base64:
+       dmF1bHRfa2V5PUYhcnN0QkBuZ2xhI1ZhdWx0MjAyNA==  -> vault_key=F!rstB@ngla#Vault2024
+       dHJhbnNmZXJzX2NvbXBsZXRlPTMmdG90YWw9MjA0NTAwMA== -> transfers_complete=3&total=2045000
+   => C2 server IP = 185.220.101.47
+
+   Corroboration: it.admin's connectivity_test.log lists 185.220.101.47 as an
+   "External node".
+
+3. LOCATE THE FLEE COORDINATES (Telegram)
+
+   The suspect's messaging artifacts are restored under:
+       /home/arif.khan/AppData/Telegram/telegram_export.json
+   Searching the export for a pinned location:
+       from: Rajesh Patel
+       text: "Sharing a location for reference."
+       location: { latitude: 13.8703066, longitude: 100.5928967 }
+   These coordinates fall in the Bangkok, Thailand area.
+
+4. CROSS-CHECK WITH THE ESCAPE NARRATIVE
+
+   The decrypted Signal thread (see The Vault writeup) confirms the destination:
+   flee to Bangkok, new identity "Rahman Hossain", Golden Palace Hotel
+   (Sukhumvit), check-in May 13, 2024. The Telegram pin matches the plan.
+
+5. ASSEMBLE + VERIFY
+
+   C2 IP (pcap beacon) and GPS pin (Telegram export) both come from independent
+   artifacts and agree with the story.
+
+TOOLS USED:
+-----------
+- qemu-nbd (read-only VMDK mount)
+- Python (pcap TCP-stream reassembly, base64 decode, JSON parsing)
+- grep / strings
+
+FLAG: BDSEC{185.220.101.47_13.8703066_100.5928967}

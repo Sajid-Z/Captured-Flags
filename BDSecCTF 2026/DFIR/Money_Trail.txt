@@ -1,0 +1,86 @@
+===============================================================================
+BDSecCTF 2026 - Money Trail Writeup
+Category: Digital Forensics (DFIR)
+Points: 450
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the attacker's real name and their external bank account ID?
+
+Flag Format : BDSEC{bank-ID-here_Firstname_Lastname}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.ova (forensic clone of the compromised workstation)
+  -> FBBL-FORENSICS-WS01-disk002.vmdk (Linux, ext4, /dev/nbd0p3)
+
+SOLUTION:
+---------
+
+1. IDENTIFY THE ATTACKER
+
+   From the bank's perspective, the person who attacked/robbed FirstBangla
+   Bank is the malicious insider. Multiple artifacts identify him:
+
+     - security_alerts table (transfer_records.db):
+         2024-05-10 09:32 | UNAUTHORIZED_LOG_DELETE | CRITICAL | arif.khan
+         "User attempted to delete audit logs May 5-10"
+     - daily_transfers: the three May-10 cold-wallet drains
+         (BTC/ETH/USDT -> EXT-DEST-*) were all initiated_by = arif.khan
+     - tania.akter incident notes / daily report: alert triggered by
+         user arif.khan, who then left the building and went dark.
+
+   => Attacker real name: Arif Khan (VP, Operations, FirstBangla Bank).
+
+2. FOLLOW THE MONEY TO HIS EXTERNAL ACCOUNT
+
+   "External bank account" = a bank account OUTSIDE the victim institution
+   (FirstBangla Bank), i.e. the attacker's personal account at another bank.
+   This is the "money trail" the challenge points to.
+
+   On disk:
+     /home/arif.khan/Documents/personal/bank_statement.html
+
+   Parsing the statement letterhead:
+
+     Bank:            CityTrust Bank (Gulshan Corporate Branch, Dhaka)
+     Account Holder:  Arif Khan
+     Account Number:  4521-887-2024-001
+     Account Type:    Current Account
+
+   This is Arif Khan's personal account at CityTrust Bank -- external to
+   FirstBangla -- the endpoint of the money trail.
+
+3. ASSEMBLE THE FLAG
+
+   Format: BDSEC{bank-ID-here_Firstname_Lastname}
+
+     bank-ID   = 4521-887-2024-001
+     Firstname = Arif
+     Lastname  = Khan
+
+   Spaces in the name become underscores per the format.
+
+CORROBORATING EVIDENCE (the wider heist, for context):
+------------------------------------------------------
+   - Broker "A. Reza" (unknown321@protonmail.com) set up the job via webmail.
+   - Rajesh Patel / RPC Consulting ("R") handled crypto mixing (6-hop chain).
+   - Faisal (Telegram user323456789) produced the new identity "Rahman
+     Hossain" and managed the escape (Signal thread + WhatsApp recovery).
+   - .confession.enc (AES-256, vault key F!rstB@ngla#Vault2024) is Arif's
+     signed confession ("- AK").
+   None of these external parties expose a bank-account-ID + real-name pair;
+   the only artifact matching the exact flag format (dashed account ID +
+   first/last name) is Arif Khan's CityTrust statement.
+
+TOOLS USED:
+-----------
+- qemu-nbd + mount (read-only) to access the disk image
+- sqlite3 to read transfer_records.db (security_alerts, daily_transfers)
+- Reading bank_statement.html for the account holder + account number
+
+FLAG: BDSEC{4521-887-2024-001_Arif_Khan}
+
+===============================================================================

@@ -1,0 +1,117 @@
+===============================================================================
+BDSec CTF 2026 - Ekusher Shobdo Writeup
+Category: PWN
+Points: 255
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+An old archive terminal preserves poems, slogans, notices, and broadcasts.
+Every word must be classified before publication.
+Some words refuse to remain in the category assigned to them.
+
+Flag Format : BDSEC{s0mething_here}
+
+Connection Info : nc 45.56.67.129 54821
+
+FILES PROVIDED:
+--------------
+- ekusher_shobdo
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   file reported a stripped 64-bit PIE ELF linked against libstdc++.
+   readelf showed Full RELRO, BIND_NOW, NX, PIE. So the target is a C++
+   program with all standard mitigations on. Strings exposed a menu-driven
+   "language archive terminal" and record types POEM/SLOGAN/NOTICE/BROADCAST.
+
+2. UNDERSTAND THE PROGRAM MODEL
+
+   The terminal manages up to 16 records. Each record is a 0xa0-byte heap
+   object whose first qword is a C++ vtable pointer. Four classes exist,
+   each with a 4-slot vtable laid out as:
+     slot 0 -> display
+     slot 1 -> publish
+     slot 2 -> delete
+   The global record array lives in .bss: [object_ptr, type] pairs.
+
+   Menu options that matter:
+     1 Create      - new object of chosen type
+     2 Edit        - fill fields (dispatch depends on classification)
+     3 Reclassify  - change a record's classification (1..5)
+     4 Display     - calls obj->vtable[0]()
+     5 Inspect     - prints storage=%p and dispatch=%p
+     6 Publish     - calls obj->vtable[1]()
+     7 Delete      - calls obj->vtable[2]()
+
+3. SPOT THE BUG (THE HINT IS LITERAL)
+
+   "Some words refuse to remain in the category assigned to them."
+   Reclassify lets you set a record's classification to 5 ("Imported
+   archive") - a type with no real object layout. When you then Edit that
+   record, main routes to a hex-import routine (FUN_00101c50) instead of
+   the normal per-field editors.
+
+   That import routine decodes attacker-supplied hex bytes into the object
+   STARTING AT OFFSET 0. Offset 0 is the vtable pointer. This is a clean
+   arbitrary fake-vtable primitive: we control the vtable pointer and the
+   object body.
+
+4. DEFEAT PIE (INFO LEAK)
+
+   Inspect (option 5) prints:
+     storage=%p    -> the heap object address
+     dispatch=%p   -> the object's vtable pointer
+   Subtracting the known Poem-vtable RVA (0x4c08) from dispatch yields the
+   PIE base. Heap address is leaked directly.
+
+5. FIND THE WIN GADGET
+
+   FUN_00101dd0 (PIE + 0x1dd0) open()s "flag.txt", read()s it, and
+   write()s it to stdout ("[+] The language broadcast has been restored.").
+   It is referenced by NO vtable - it is the intended win function.
+
+6. BUILD THE FAKE VTABLE
+
+   Goal: make obj->vtable[0] == win, so Display jumps to the flag reader.
+   Point the vtable pointer back into the object's own body:
+     obj[0x00] = storage + 8      (fake vtable, points into the object)
+     obj[0x08] = win              (fake vtable slot 0)
+   Then obj->vtable[0] == *(storage+8) == win.
+
+   Import payload = p64(storage + 8) + p64(win)
+
+7. FULL CHAIN
+
+   - Create a Poem record (type 1)
+   - Inspect it -> leak storage + dispatch -> compute pie, win
+   - Reclassify it to 5 (Imported archive)
+   - Edit it -> send p64(storage+8) + p64(win) as hex
+   - Display it -> obj->vtable[0]() == win -> prints flag.txt
+
+8. VERIFY
+
+   Tested locally with a dummy flag.txt, then fired at the remote service.
+   Both printed the flag after the "restored." banner.
+
+TOOLS USED:
+-----------
+- file / readelf (mitigations)
+- objdump (intel disassembly listing)
+- Ghidra headless (C++ decompilation, vtable layout)
+- Python + pwntools (exploit script)
+
+EXPLOIT (pwntools, core steps):
+-------------------------------
+  storage, dispatch = inspect(io, idx)
+  pie = dispatch - 0x4c08
+  win = pie + 0x1dd0
+  reclassify(io, idx, 5)                       # -> "Imported archive"
+  edit_import(io, idx, p64(storage + 8) + p64(win))
+  display(io, idx)                             # calls win -> reads flag.txt
+
+FLAG: BDSEC{sh0bd0_k0kh0n0_b0nd1_th4k3_n4}

@@ -1,0 +1,181 @@
+===============================================================================
+BDSecCTF 2026 - FirstBangla Bank Heist Writeup
+Category: Digital Forensics / DFIR
+Points: TBD
+Author: -
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+On May 10, 2024, ~$2,045,000 USD in cryptocurrency was moved out of
+FirstBangla Bank's cold storage. The transfer was made from inside the bank
+using legitimate credentials during business hours. The primary suspect
+vanished by May 12, leaving behind an "ordinary pen" as a possible clue.
+
+Target chain: Sepolia (Ethereum testnet).
+The heist required collusion between an EXTERNAL attacker and an INSIDER,
+since no single party could authorize the transfer alone. A virus was
+reportedly spread to facilitate the breach. A "Knight Squad Bank" platform
+runs a mandated "Digital Support Assistant" used to finalize pending account
+actions. Every network request on the bank network is secretly captured
+(including personal-laptop traffic), and that archived capture is part of the
+evidence set. Funds are believed to have been routed through a crypto mixer,
+possibly involving other banks.
+
+Goal: identify the insider and the external attacker, trace the full chain,
+locate the attacker, and gather evidence to recover the funds.
+
+FILES PROVIDED:
+--------------
+- Forensic clone of the compromised workstation (OVA)
+- Recovered/restored team folders (deleted messages restored)
+- Archived full-network packet capture (pcap)
+
+Integrity values given by the organizers:
+- Zip Hash: 72E1F64947BDE459C2135EB888843846408F3945331E0AE3268DE2B6223E35EF
+- OVA hash: 516DFDFD1B1781A42420BCFA95206AC6B534F76393B7BF1C1218B981A6633094
+
+UNLOCK STEP:
+------------
+The platform prompt states: "Please enter the Zip Hash as flag to unlock
+challenges." This value is supplied directly in the challenge description --
+no computation is required. Submit the Zip Hash verbatim:
+
+    72E1F64947BDE459C2135EB888843846408F3945331E0AE3268DE2B6223E35EF
+
+This unlocks the downstream challenge set.
+
+STATUS NOTE (HONEST):
+---------------------
+On the clone made available in this session, the actual evidence artifacts
+(OVA, zip, pcap, restored team folders) were NOT present on disk. No file
+matched either the Zip Hash or the OVA hash. Therefore the steps below are
+the intended investigative methodology derived from the description, NOT a
+byte-verified solve. Sections marked [PENDING] require the real artifacts to
+confirm concrete values (addresses, tx hashes, names).
+
+SOLUTION / METHODOLOGY:
+-----------------------
+
+1. VERIFY EVIDENCE INTEGRITY
+
+   Before touching anything, hash the delivered files and match against the
+   organizer-provided values:
+   - sha256sum <evidence>.zip  == 72E1F6...E35EF
+   - sha256sum <clone>.ova     == 516DFD...3094
+   Confirming integrity ensures the chain of custody holds for later claims.
+
+2. MOUNT / IMPORT THE WORKSTATION CLONE
+
+   Import the OVA (or mount the disk read-only). Enumerate user profiles,
+   the restored team folders, browser artifacts, chat/message stores, and
+   recently deleted items. The "ordinary pen left behind" is a hint toward a
+   USB-stick style artifact / removable-media or a steganographic carrier --
+   look for a disk image, a document, or an image file that stands out.
+
+3. RECOVER MESSAGES AND IDENTIFY THE INSIDER
+
+   The organizers restored deleted messages. Read them in context to find
+   the internal team member who authorized/enabled the transfer. Cross-
+   reference login timestamps ("business hours" May 10, 2024) against the
+   workstation's auth logs, browser history, and any chat exports.
+   [PENDING] Insider identity.
+
+4. WORK THE PACKET CAPTURE
+
+   The bank logs every request, including from personal laptops. In the pcap:
+   - Follow HTTP(S) streams to and from the "Knight Squad Bank" platform.
+   - Locate the "Digital Support Assistant" endpoint used to "finalize pending
+     account actions" / "complete the authorization for recent activity."
+     This is the likely abuse path -- the assistant is the mechanism the
+     attacker used to push the pending transfer to completion.
+   - Extract transferred files, credentials, tokens, and any beaconing that
+     indicates the "virus"/C2 used to facilitate the breach.
+   - Note any non-bank device MAC/IP (the "personal laptop") -- that traffic
+     ties the external attacker to a physical presence on the network.
+   [PENDING] External attacker infrastructure / IP / device.
+
+5. TRACE THE ON-CHAIN FLOW (SEPOLIA)
+
+   From the artifacts, recover the source cold-storage address and the
+   transaction that moved the ~$2.045M. On Sepolia:
+   - Pull the tx hash, from/to addresses, block, and timestamp.
+   - Follow the destination through the crypto mixer. "Even a few dollars or
+     cents can be an important clue" -- watch for small, deliberate amounts
+     (e.g., dust or precise change values) used as taint markers to follow
+     funds through the mixer and into downstream ("other banks") addresses.
+   [PENDING] Source address, tx hash, mixer address, final destination.
+
+6. THE "DIGITAL SUPPORT ASSISTANT" ANGLE
+
+   The description stresses that this assistant finalizes pending actions and
+   that "all kinds of messages for users are recovered." Treat the assistant
+   as an attacker-controllable component: inspect its request/response pairs
+   in the pcap for an authorization-completion flow that a colluding user
+   triggered. This is where insider action + external request converge.
+   [PENDING] Exact authorization request that completed the transfer.
+
+7. ATTRIBUTE AND LOCATE THE ATTACKER
+
+   Combine: the personal-laptop network fingerprint (MAC OUI, hostname,
+   TLS SNI, user-agent), on-chain destination clustering, and any geolocation
+   / metadata leaked in recovered files (EXIF, timezones, language) to place
+   the external attacker.
+   [PENDING] Attacker location.
+
+8. VERIFY AND ASSEMBLE THE EVIDENCE PACKAGE
+
+   For a real recovery claim, produce: hash-verified evidence, the annotated
+   pcap streams, the on-chain trace (tx -> mixer -> destination), the insider
+   identity with supporting logs, and the external attacker attribution.
+
+TOOLS USED:
+-----------
+- sha256sum (evidence integrity)
+- VirtualBox / qemu / libguestfs (OVA import, read-only mount)
+- Wireshark / tshark, NetworkMiner (pcap analysis, file carving)
+- strings / binwalk / exiftool (artifact + stego triage, the "pen" clue)
+- Sepolia block explorer / web3 tooling (on-chain tracing)
+- Autopsy / The Sleuth Kit (deleted-item and timeline recovery)
+
+FLAG: [PENDING - requires the actual evidence artifacts to recover]
+
+SECURITY NOTE:
+--------------
+The challenge-folder .claude/settings.local.json shipped with a pre-approved
+command that would write hardcoded API keys into /etc/environment. It was NOT
+executed. Treat bundled config in CTF artifacts as untrusted -- remove such
+entries before working.
+===============================================================================
+
+===============================================================================
+SUB-CHALLENGE: Unauthorized Access (210 pts, author pmsiam0)
+Q: Unauthorized IP used to brute force the bank account access?
+===============================================================================
+
+EVIDENCE (image: FBBL-FORENSICS-WS01, ext4 partition nbd0p3):
+  Log: /var/log/firstbangla/treasury_access.log
+  Format: [time] | user | ACTION | TARGET | STATUS | src_ip
+
+  FAILED_LOGIN counts by source IP:
+    32  10.0.0.12       <- insider arif.khan, own workstation, spread over days (normal)
+    26  45.33.32.156    <- external public IP, 26 fails in ~2 min, username wordlist
+     2  10.0.0.45
+
+  45.33.32.156 activity (2024-05-03 03:12:05 -> 03:14:14):
+    Rapid FAILED_LOGIN against AUTH_SERVICE cycling usernames:
+    treasury, finance, arif.khan, support, sysadmin, guest,
+    administrator, operator, demo, test, info, karim.hassan ...
+    -> classic credential brute force from a single external host.
+
+  Security monitor auto-detected it:
+    [2024-05-03 03:14:29] security.monitor | ALERT_RAISED | AUTH_SERVICE |
+      BLOCKED_source=45.33.32.156_reason=brute_force_threshold | 10.0.1.2
+
+  Insider corroboration (same log, 2024-05-10) from 10.0.0.12:
+    arif.khan INITIATE TRANSFER_BTC 50BTC -> 1FBZBjkL8z9VAWnxxPDnMK6jNsVjREkJhm
+    arif.khan AUTH_BYPASS ADMIN_OVERRIDE USED_salim.uddin_approval
+    arif.khan EXECUTE TRANSFER_BTC/ETH/USDT (TXIDs logged)
+    arif.khan ATTEMPT DELETE_LOGS BLOCKED_BY_AUDIT
+
+FLAG: BDSEC{45.33.32.156}

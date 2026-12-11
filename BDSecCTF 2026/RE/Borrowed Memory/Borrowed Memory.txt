@@ -1,0 +1,90 @@
+===============================================================================
+BDSec CTF 2026 - Borrowed Memory Writeup
+Category: Reverse Engineering
+Points: 450
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+Memory can be borrowed right ?
+Flag Format : BDSEC{som3thing_her3P}
+
+FILES PROVIDED:
+--------------
+- borrowed_memory.bdsec  (ELF 64-bit LSB PIE, x86-64, stripped)
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   Ran the binary: it prints a banner ("0x???? -> 0x???? -> 0x????",
+   "Return what was borrowed.") then reads input and prints "rejected".
+   Stripped PIE, so worked from the objdump listing to find the check.
+
+2. BASIC INPUT RULES
+
+   The code reads lines with fgets and parses each with strtoul.
+   It expects 12 numbers, one per prompt. Each parsed value must satisfy:
+   - value - 0x4000 <= 0x7ff   (i.e. the number lands in [0x4000, 0x47ff])
+   Each accepted value is stored as a 16-bit word into an array.
+
+3. RECREATE INTERNAL BUFFERS
+
+   Before reading input, the program builds a 0x800-byte keystream buffer
+   at a fixed .bss address using a deterministic xorshift PRNG:
+   - seed = 0x91e10da5
+   - per byte: x = seed + i*C; x ^= x<<13; x ^= x>>17; x ^= x<<5; buf[i]=x
+   After the loop it patches dozens of fixed bytes/words over that buffer
+   (the long run of "mov WORD/BYTE PTR [rip+...]" stores). These patches are
+   what turn the raw keystream into the real lookup table.
+
+4. UNDERSTAND THE MAIN LOOP
+
+   The verification loop runs exactly 12 times (state r11w counts down from
+   0xbeef to 0xb223, step 0x111). It maintains a rolling state `si` that
+   walks the keystream. Key observation:
+
+   - The ONLY input-dependent gate is at the compare `cmp r8w, ax`, where
+     ax = si + 0x4000 and r8w is the current input word.
+     => each required number = (current offset) + 0x4000.
+   - Every other check (si range 0x7f6, the xor/masks, the cmp cx,ax at the
+     bottom) depends only on the patched keystream, NOT on the input.
+   - The accepted word is then folded into a hash: `xor esi, r8d`, mixed
+     with rotates and a SplitMix-style constant (0x45d9f3b), and the running
+     values become the decoded flag bytes.
+
+   So the 12 numbers are fully determined by the keystream state machine,
+   and they are exactly the "borrowed" pointer offsets the banner hints at.
+
+5. FIX THE MODEL
+
+   Instead of reimplementing the xorshift + all the byte patches in Python
+   (error-prone), let the real binary compute the offsets for us. Drove it
+   under gdb: break at the `cmp r8w, ax` (base+0x15fb), read ax (the expected
+   word), overwrite r8w := ax so the check passes, and record ax each round.
+
+   Recovered offsets (decimal):
+   16804 17136 16707 17260 16925 17576 16630 17755 17175 18060 16986 18237
+
+6. SOLVE THE FLAG SEQUENTIALLY
+
+   The gdb run's own printout was garbage: forcing r8 mid-loop corrupts the
+   `xor esi, r8d` hash mixing step. The fix is to feed the recovered numbers
+   back as GENUINE input (one per line) so the hash is built correctly:
+
+       $ printf '16804\n17136\n16707\n17260\n16925\n17576\n16630\n17755\n17175\n18060\n16986\n18237\n' | ./borrowed_memory.bdsec
+
+7. VERIFY
+
+   With real input the binary passes all 12 checks and decodes the flag
+   itself, printing the "[+]" success line.
+
+TOOLS USED:
+-----------
+- objdump (disassembly listing)
+- gdb + Python scripting (record expected words from live registers)
+- shell (feed recovered numbers back as real input)
+
+FLAG: BDSEC{p01nt3rs_l13_bUt_0ffs3ts_r3m3mb3r}

@@ -1,0 +1,77 @@
+===============================================================================
+BDSecCTF 2026 - Cold Start Writeup
+Category: Reverse Engineering
+Points: 195
+Author: NomanProdhan
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+The system lost its activation seed during shutdown. Recover the correct
+value and restore the boot sequence. Flag Format : BDSEC{s0mething_he3r}
+
+FILES PROVIDED:
+--------------
+- cold_start.bdsec
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   The file is a stripped 64-bit PIE ELF. Running it prints a "COLD START"
+   banner and prompts for an "activation seed>". Any wrong input returns
+   "Boot sequence rejected." and exits 1.
+   Disassembly located main at 0x10d0 (passed to __libc_start_main from _start).
+
+2. BASIC INPUT RULES
+
+   The code enforces on the read line (fgets, newline stripped via strcspn):
+   - Exact length of 6 characters
+   - Every character must be a hex digit (checked via __ctype_b_loc mask 0x10)
+   - Parsed with strtoul base 16 into a single value, bounded cmp rbp,0xffffff
+
+   So the "seed" is only a 24-bit number: exactly 2^24 = ~16 million options.
+
+3. UNDERSTAND THE MAIN LOOP
+
+   The check is a pure function of the seed alone. A 96-round loop
+   (rsi 0..0x60 at 0x1260) builds an out[96] array at rsp+0x10 using:
+   - A 256-entry u32 lookup table at .rodata vaddr 0x2140
+   - An FNV-style multiply (0x1000193) and a lowbias32 finalizer
+     (x^=x>>16; x*=0x7feb352d; x^=x>>15; x*=0x846ca68b; x^=x>>16)
+   - Rolling state registers r8/r9/r10/r11 and edi/edx updated each round
+
+4. IDENTIFY THE GATES
+
+   After the loop, three constraints must ALL hold (around 0x1334):
+   - lowbias(c1) == 0x91e50c54    (c1 = out[11]^out[83]^rol(out[47],9)^r8)
+   - (c2 & 0xffff) == 0x9c8c      (c2 = (out[7]>>5)^(out[55]>>11)^out[91]^seed)
+   - lowbias(S)  == 0xc2e4f8bd    (S  = rol(out[68],13)+out[23]+edi+edx)
+   Passing all three jumps to the flag printer at 0x1447.
+
+5. PICK THE APPROACH
+
+   Inverting the hash is unnecessary. With only 24 bits of input, the whole
+   thing is trivially brute-forceable. The flag text even hints at it.
+
+6. SOLVE BY BRUTE FORCE
+
+   Ported the loop and the three gate checks to C, dumped the 256-entry LUT
+   from .rodata (file offset 0x2140), and iterated all seeds 0x000000..0xffffff.
+   The single seed satisfying all three gates is 0x93c7a4 (~12 seconds).
+
+7. VERIFY
+
+   Ran the binary with the recovered seed:
+       echo "93c7a4" | ./cold_start.bdsec
+   Output: "System restored." followed by the real flag.
+
+TOOLS USED:
+-----------
+- objdump / strings (disassembly listing)
+- Python (LUT extraction)
+- C (2^24 brute-force solver)
+- The binary itself (final verification)
+
+FLAG: BDSEC{th3_k3y_w4s_s0m3wh3r3_1n_16_m1ll10n}

@@ -1,0 +1,112 @@
+===============================================================================
+BDSecCTF 2026 - Unauthorized Access Writeup
+Category: Digital Forensics / DFIR
+Points: 210
+Author: pmsiam0
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+What is the unauthorized IP address used to brute force the bank account
+access?
+
+Flag Format : BDSEC{192.16.0.1}
+
+FILES PROVIDED:
+--------------
+- FBBL-FORENSICS-WS01.zip  -> FBBL-FORENSICS-WS01.ova  (forensic clone of the
+  compromised FirstBangla Bank workstation)
+
+SOLUTION:
+---------
+
+1. UNPACK THE FORENSIC IMAGE
+
+   The provided archive is large (zip 9.4 GB, OVA 9.5 GB) and does not fit on
+   the root partition. Extracted the OVA to external media, then unpacked the
+   tar-based OVA to obtain the virtual disk:
+
+     unzip FBBL-FORENSICS-WS01.zip
+     tar -xvf FBBL-FORENSICS-WS01.ova        # -> FBBL-FORENSICS-WS01-disk*.vmdk
+
+2. ATTACH THE DISK READ-ONLY
+
+   The VMDK is a compressed streamOptimized image (100 GB virtual), so
+   sleuthkit cannot read it directly and a full raw conversion is impractical.
+   Mounted it read-only via qemu-nbd instead:
+
+     sudo modprobe nbd max_part=8
+     sudo qemu-nbd --read-only --format=vmdk --connect=/dev/nbd0 <disk.vmdk>
+     sudo partprobe /dev/nbd0                 # -> nbd0p1 nbd0p2 nbd0p3
+     sudo mount -o ro /dev/nbd0p3 /mnt/ws01   # main ext4 OS partition
+
+   The workstation is an Ubuntu/Linux box (not Windows). Home directories
+   confirm the bank staff: arif.khan, salim.uddin, tania.akter, it.admin,
+   security.monitor. The banking application lives at /opt/firstbangla.
+
+3. LOCATE THE AUTHENTICATION LOG
+
+   The treasury/auth activity is recorded in:
+
+     /mnt/ws01/var/log/firstbangla/treasury_access.log   (~11.7 MB)
+
+   Log line format:
+     [YYYY-MM-DD HH:MM:SS] | user | ACTION | TARGET | STATUS | SOURCE_IP
+
+4. TRIAGE THE ACTIONS AND SOURCE IPs
+
+   Counting ACTION types surfaced 60 FAILED_LOGIN events and one AUTH_BYPASS.
+   Counting source IPs, almost all traffic is internal (10.0.1.x / 10.0.0.x),
+   with a single public address standing out:
+
+     34159  10.0.1.1
+      8526  10.0.1.2
+       ...
+        26  45.33.32.156     <-- external / public
+
+5. CORRELATE FAILED_LOGIN WITH SOURCE IP
+
+   FAILED_LOGIN grouped by source IP:
+
+        32  10.0.0.12         (insider workstation, spread over days)
+        26  45.33.32.156      (external, burst)
+         2  10.0.0.45
+
+   Pulling every line from 45.33.32.156 in chronological order revealed a
+   classic credential brute force: 26 failed logins against AUTH_SERVICE within
+   ~2 minutes (2024-05-03 03:12:05 -> 03:14:14), cycling a username wordlist:
+
+     treasury, finance, arif.khan, support, sysadmin, guest, administrator,
+     operator, demo, test, info, karim.hassan ...
+
+   The bank's own monitoring flagged and blocked it:
+
+     [2024-05-03 03:14:29] | security.monitor | ALERT_RAISED | AUTH_SERVICE |
+       BLOCKED_source=45.33.32.156_reason=brute_force_threshold | 10.0.1.2
+
+6. RULE OUT THE DECOY
+
+   The 32 FAILED_LOGIN events from 10.0.0.12 are the insider arif.khan
+   mistyping credentials on their own internal workstation across several days
+   (single, sporadic failures) - normal user behaviour, not a brute force.
+   That same host (10.0.0.12) is where the actual heist was executed on
+   2024-05-10 (INITIATE/AUTH_BYPASS/EXECUTE of BTC/ETH/USDT transfers using
+   salim.uddin's approval) - confirming the internal + external collusion, but
+   it is NOT the brute-force source.
+
+   The unauthorized brute-force IP is therefore the external attacker:
+   45.33.32.156.
+
+7. VERIFY
+
+   - Burst timing (26 attempts in ~2 minutes) matches automated brute forcing.
+   - Username spraying across many accounts matches a wordlist attack.
+   - The security monitor independently labelled it brute_force_threshold.
+
+TOOLS USED:
+-----------
+- unzip / tar (unpack OVA)
+- qemu-nbd + mount (read-only disk attach)
+- grep / awk / sort / uniq (log triage and IP correlation)
+
+FLAG: BDSEC{45.33.32.156}
