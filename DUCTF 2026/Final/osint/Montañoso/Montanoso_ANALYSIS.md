@@ -1,0 +1,11 @@
+# Montañoso — Analysis
+- desc: "Such a wonderful place! express this in only three words" → what3words. flag ductf{w1_w2_w3}
+- Image: gnome-screenshot, no GPS. Snowy glaciated peak, hikers on snow field, rocky moraine → Antarctic Peninsula / South Shetlands likely.
+- Yandex: tags "mountains in Antarctica"; similar = Livingston Island (Lyubomir Ivanov) photos. Google Lens AI says Lenin Peak (weak). No exact matches anywhere → probably author's own / Google Maps photo screenshot.
+- Bing visual: Cayambe/Antisana (Ecuador) thumbnails, Anvers Isl, Levski Ridge. Cayambe refuge rocks are brown → weak.
+- Yandex crop of mountain: "western antarctic peninsula"; hits Half Moon Island (Livingston backdrop), Neko Harbour, Danco, Port Lockroy, Yankee Harbour, Paradise Bay.
+- Zoom: ~10 hikers incl. red/orange parkas walking on black rock ridge + snowfield → cruise-expedition shore landing (Antarctic Peninsula).
+- Compared Commons sets: Half Moon (gravel beaches, poor fit), Deception (no), Friesland (no), Danco (no). Neko Harbour = plausible style (glacier w/ dark rock outcrops), unconfirmed. SIFT vs thumbnails inconclusive.
+- Google Lens: no exact matches; AI guesses (Lenin Peak, Half Moon/Mt Foster) unreliable.
+- Idea: title Spanish → maybe w3w in Spanish; or w3w of the mountain's summit coordinates.
+- STATUS: location not yet confirmed.

@@ -1,0 +1,30 @@
+# PDF NET — Analysis
+
+## Initial triage (2026-10-25)
+
+- Target: `nc 20.124.118.133 3000`.
+- The service reads a little-endian 64-bit length (88–1 MiB), writes the supplied bytes to the fixed filename `/work/sh;#pppp.emf`, and runs PDFNet 11.13.0's built-in EMF converter.
+- The handler intentionally keeps stdin open via a FIFO while conversion runs. The bundled client sends `id; cat /flag* 2>/dev/null; exit` after a delay, indicating the intended end state is command execution in the converter process.
+- The handler uses `setarch -R node --random-seed=1 --predictable repro.js '/work/sh;#pppp.emf'`; the path is quoted in the shell script, but reaches the native PDFNet conversion library as an input filename.
+
+## Current investigation (2026-10-26)
+
+- Extracted challenge archive to `work/pdfnet/`; files contain the handler, Dockerfile, and client/repro scripts, but no vulnerable binary or sample EMF.
+- The upload bounds and fixed suspicious path are confirmed. Need identify how conversion reaches a shell or a memory corruption primitive, then construct a valid payload and verify locally/remotely.
+- A local copy of PDFNet 11.13.0 (Node 22 ABI) was obtained for reproduction. Invalid 88-byte input and a minimal EMF+EOF converted successfully; neither spawned a child process.
+- Random EMF record testing found a reproducible SIGSEGV in `libPDFNetC.so` for record type 7 (`EMR_POLYPOLYLINE`) with a malformed 72-byte record. GDB shows the fault inside the native EMF conversion path while reading point data; crash file retained as `work/crash.emf` for reference. This establishes the intended bug class as a native parser crash, not shell argument injection.
+- Fuzzing also crashes on malformed `EMR_POLYLINE` (type 4) and `EMR_POLYGON` (type 3) records. GDB shows `cvtsi2sd` reading point coordinates using a count from the record; chosen malformed counts walk beyond the point array and fault. This is currently a denial-of-service / out-of-bounds-read primitive; it has not yet yielded control-flow control.
+- Sending the known-crash sample to the remote reproduces the PDFNet banner and terminates conversion, but no shell/flag output. The bundled client’s delayed shell commands therefore require an additional execution primitive beyond the current crash sample.
+- Confirmed locally with `strace` that even a minimal valid EMF does not spawn `/bin/sh` or another child, so the `sh;#pppp.emf` filename is not sufficient by itself in the provided SDK call path.
+- The challenge archive is complete as listed (only `client.js`, `repro.js`, `handle.sh`, `Dockerfile`); no exploit sample or ELF is included. Remote test with the reproducible crash file ends after the PDFNet banner, with no shell or flag.
+
+## Status
+
+Not solved yet. Confirmed a reliable native EMF parser crash on crafted polygon/polyline records, but no RIP control or command execution. Need a stronger corruption primitive / intended record construction before claiming a flag.
+- Key finding: `EMR_CREATEPEN` stores the newly created pen into the handle table using `ihPen` without respecting `nHandles` from the EMF header. With `nHandles=1`, a valid create/select/line EMF using `ihPen=256` aborts in `free(): invalid pointer`; `ihPen=65535` segfaults. This is an out-of-bounds heap pointer write, stronger than the earlier point-array OOB read. Working on index minimization and target/layout control.
+- Disassembly confirms the write: the CREATEPEN path sign-extends `ihPen`, multiplies by `0x1a8` (424-byte pen-object stride), adds the handle-table base, then writes/copies a 424-byte object there without checking the header’s `nHandles`. With deterministic layout, handle 16 writes just beyond the allocated table and corrupts heap state; positive and negative indices can address far beyond/before the table.
+- Under the supplied `setarch -R` / predictable Node configuration, GDB shows the handle table at a stable low heap address and the write target can be steered by `ihPen`. I’m testing whether this reaches a useful stack return or indirect-call field with controlled object bytes.
+- Further debugger work confirms this is a 424-byte structured object copy into the handle table, with the signed record index choosing the destination. The fixed table base and 424-byte stride allow targeting addresses across the process address space while preserving 8-byte alignment; the source object's fields depend on the EMF record and drawing state. For a normal CreatePen source object, a color record value changes floating-point color fields, while the qword at source offset `0x50` remains zero. The CreateBrushIndirect handler uses the same 424-byte layout and the same unchecked `ihBrush` indexing. This means exploitability now hinges on finding a record/state combination that places a useful pointer or controlled callback field at the source offset that aligns with a writable target.
+- Rechecked process creation: `strace` on a valid CreatePen sample shows no child process, and local searches for the SDK's imported `execv`/`system` call sites do not yet connect them to EMF conversion. The quoted `sh;#pppp.emf` path therefore is not independently sufficient; keep focusing on the native parser primitive and identify any record-triggered subprocess/indirect-call path.
+- `EMR_EXTCREATEPEN` (record type 95) also reaches the unchecked signed-index store. Unlike basic CreatePen/CreateBrush, it allocates style-entry vectors; a debugger sample shows attacker-influenced heap pointers at source offsets `0x40`, `0x48`, and `0x50`. This gives a possible staged route through the handle-table base/context, although the 424-byte copy also corrupts surrounding stack/context fields and no stable control-flow result is established yet.
+- Network searching for a published PDFNet 11.13 EMF exploit/CVE and this exact challenge string did not turn up a public writeup. Apryse's docs describe EMF conversion as internal; the local binary confirms the tested ordinary EMF paths do not spawn a child. The `execv` reference found in the library is in its system-font helper, not yet tied to this conversion path.
