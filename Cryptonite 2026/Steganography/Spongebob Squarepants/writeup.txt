@@ -1,0 +1,69 @@
+===============================================================================
+Tachyon CTF 2026 - Spongebob Squarepants Writeup
+Category: Steganography
+Points: 220
+Author: 814ckm4n_790
+===============================================================================
+
+CHALLENGE DESCRIPTION:
+----------------------
+We intercepted two suspicious files from the Chum Bucket's servers. The
+SpongeBob file looks damaged... but something feels off. Patrick probably
+knows more than he lets on — he always does.
+Can you recover the secret formula before Plankton does?
+
+FILES PROVIDED:
+--------------
+- chall.zip containing:
+  - spongebob.jpeg (corrupted JPEG, 603,477 bytes)
+  - patrick.bmp (4000x4000 1-bit BMP, 2,000,090 bytes)
+
+SOLUTION:
+---------
+
+1. INITIAL RECONNAISSANCE
+
+   Examined both files. spongebob.jpeg has its first two bytes zeroed
+   (00 00 instead of FF D8 JPEG SOI marker) and EXIF bytes corrupted.
+   patrick.bmp is a 4000x4000 monochrome BMP with scattered black dots
+   on a salmon-colored background (#FFB6A3).
+
+2. TRAILING DATA IN BMP
+
+   The BMP header declares a file size of 2,000,062 bytes but the actual
+   file is 2,000,090 bytes — 28 extra trailing bytes after the pixel data.
+   Extracting them reveals the ASCII string:
+       mp3stego_with_plankton@2026
+   This is the first major clue: use MP3Stego with password "plankton@2026".
+
+3. STEGHIDE ON BMP WITH XOR-DERIVED PASSWORD
+
+   Created an XOR overlay of the BMP (resized) and the fixed JPEG pixels,
+   which revealed the text "krabby-patties" hidden in the visual pattern.
+   Used stegseek to brute-force steghide on the BMP:
+
+       stegseek patrick.bmp wordlist.txt
+
+   Result: passphrase "krabby-patties", original filename "output.mp3".
+   Steghide extracted a 544,593-byte MP3 file from the BMP (capacity 976 KB).
+
+4. MP3STEGO DECODING
+
+   The trailing BMP hint said "mp3stego_with_plankton@2026", meaning:
+   use the MP3Stego tool with passphrase "plankton@2026".
+
+   Ran the original MP3Stego Decode.exe via Wine:
+
+       wine Decode.exe -X -P "plankton@2026" output.mp3 decoded.pcm hidden.txt
+
+   The decoder processed all 1303 frames and extracted hidden.txt containing
+   the flag.
+
+TOOLS USED:
+-----------
+- stegseek (steghide brute-force)
+- MP3Stego Decode.exe (via Wine)
+- Python/PIL (image analysis, XOR overlay)
+- xxd / hexdump (trailing data extraction)
+
+FLAG: TACHYON{killing_1t_$p0ng3b0b!}
